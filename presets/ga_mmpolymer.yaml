@@ -1,0 +1,63 @@
+# GA-MMPolymer preset.
+# Predictors: Tg and eps_r come from the fine-tuned MMPolymer+AGMF surrogate via the
+# built-in `polyevo.surrogate.predictor` adapter (single checkpoint, k-fold dir, or stacking dir);
+# SA is RDKit sascorer.
+# For a dry run without weights, swap the two MMPolymer entries for {name: Mock, ...}.
+
+seed: 42
+population_size: 120          # 20 families × 6 offspring
+max_generations: 49           # Gen0 (init) + 49 reproductions = Gen0..Gen49 snapshots
+max_attempts: 100
+budget: null
+
+domain:
+  name: polymer_linear
+  n_attachment: 2
+
+encoding:
+  name: fragment_graph
+  max_instances: 8
+
+library:
+  path: data/library.parquet
+
+predictors:
+  - {name: MMPolymer, property: Tg, unit: "°C", checkpoint: weights/tg, batch_size: 64}
+  - {name: MMPolymer, property: eps_r, checkpoint: weights/eps_r, batch_size: 64}
+  - {name: SAScore, property: SA}
+
+objectives:
+  - {property: Tg, direction: maximize, weight: 0.50, normalize: minmax_pool}
+  - {property: eps_r, direction: minimize, weight: 0.35, normalize: minmax_pool}
+  - {property: SA, direction: minimize, weight: 0.15, normalize: minmax_pool}
+
+property_constraints:
+  - property: eps_r
+    max: {percentile_gen0: 80}
+    mode: penalty
+    penalty: {name: exp_over_threshold, lam: 0.10}
+
+select:
+  name: tournament
+  k: 3
+
+reproduce:
+  name: family
+  families: 20
+  children: 6
+  crossover: subgraph_swap
+  crossover_probability: 1.0
+  sigma_offset: 0.15                          # p <- clip(p + N(0, 0.15 p), 0, 1)
+  mutations:
+    - name: substitute_fragment
+      probability: {name: linear, p0: 0.25, p1: 0.08, g0: 5, g1: 45}
+    - {name: insert_fragment, probability: 0.05}
+
+structural_constraints:
+  - {property: MolWt, range: [60, 1500], on_fail: resample}
+  - {smarts_forbidden: ["[N+](=O)[O-]"], on_fail: resample}
+
+aggregate: weighted_sum
+survive: {name: generational_elitist, ratio: 0.10, mode: replace}
+diversity: none
+stop: [max_generations]
